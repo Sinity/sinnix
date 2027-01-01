@@ -398,17 +398,22 @@ def scope(row):
 
 
 def cost(db, project):
-    # A repeat is a candidate only after a prior successful run has finished.
+    rows = db.execute(
+        """select * from history where project=? and source in ('xtask','devkit')
+                          order by started,id""",
+        (project,),
+    )
+    return repeat_cost(rows, project)
+
+
+def repeat_cost(rows, project):
+    """Count matching attempts after a success in the same chronological sample."""
     groups = {}
     missing = 0
     eligible = 0
     by_source = Counter()
     totals = Counter()
-    for r in db.execute(
-        """select * from history where project=? and source in ('xtask','devkit')
-                          order by started,id""",
-        (project,),
-    ):
+    for r in rows:
         c = context(r)
         tree = (
             c.get("tree_fingerprint") if r["source"] == "xtask" else c.get("git_tree")

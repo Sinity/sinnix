@@ -396,6 +396,11 @@ def main(argv=None, prog="devloop"):
     )
     slower.add_argument("--project", choices=adoption.PROJECTS)
     slower.add_argument(
+        "--recent",
+        action="store_true",
+        help="review the last 60 finished devkit runs for one project, showing failures, possible repeats and slower stages",
+    )
+    slower.add_argument(
         "--all", action="store_true", help="also list classes with too few runs"
     )
     slower.add_argument(
@@ -411,6 +416,14 @@ def main(argv=None, prog="devloop"):
         "cost", help="repeat candidates after a successful matching scope and tree"
     ).add_argument("--project", required=True)
     args = p.parse_args(argv)
+    if (
+        args.verb == "drift"
+        and args.recent
+        and (not args.project or args.set or args.all)
+    ):
+        p.error(
+            "--recent requires --project and cannot be combined with --set or --all"
+        )
     explicit_db = args.db is not None
     args.db = args.db or default_db
     if args.agent and (args.csv or args.verb == "trace"):
@@ -493,7 +506,9 @@ def main(argv=None, prog="devloop"):
                 )
                 print(json.dumps({k: v for k, v in entry.items() if k != "runs"}))
                 return
-            for row in drift.report(db, kept, args.project, args.all):
+            for row in drift.report(
+                db, kept, args.project, args.all, recent_only=args.recent
+            ):
                 print(json.dumps(row, allow_nan=False))
             return
         if args.verb == "cost":

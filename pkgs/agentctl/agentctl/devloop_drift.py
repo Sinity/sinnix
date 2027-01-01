@@ -106,18 +106,25 @@ def job_cpu(db, job):
     return row[0] / 1e9 if row and row[0] is not None else None
 
 
-def classes(db, project=None):
+def completed(db, project, recent=False):
+    """Read the selected devkit runs once, in chronological order."""
+    query = """select * from runs where source='devkit' and started is not null
+        and status in ('passed','failed')"""
+    params = (project,) if project else ()
+    if project:
+        query += " and project=?"
+    if recent:
+        # Seek from the newest end of the timing index before loading metrics.
+        return db.execute(
+            query + " order by started desc,id desc limit 60", params
+        ).fetchall()[::-1]
+    return db.execute(query + " order by started,id", params)
+
+
+def classes(db, project=None, *, sample=None):
     """Comparable stage times by class, oldest first."""
     found = defaultdict(list)
-    # Bind the project directly so SQLite can use the project index.
-    scope = " and project=?" if project else ""
-    for row in db.execute(
-        """select * from runs where source='devkit' and started is not null
-        and status in ('passed','failed')"""
-        + scope
-        + " order by started,id",
-        (project,) if project else (),
-    ):
+    for row in completed(db, project) if sample is None else sample:
         c = analysis.context(row)
         built = defaultdict(int)
         for b in c.get("builds") or ():
@@ -244,11 +251,31 @@ def when(stamp):
     return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="seconds")
 
 
-def report(db, path, project=None, every=False):
+def batch(sample, project):
+    """One bounded review of failed work and possible repeats, without running a job."""
+    failed = [r for r in sample if r["status"] == "failed"]
+    timed = [r["seconds"] for r in failed if r["seconds"] is not None]
+    return {
+        "project": project,
+        "devkit_runs": len(sample),
+        "latest": sample[-1]["id"] if sample else None,
+        "by_operation": Counter(r["operation"] for r in sample),
+        "failures": {
+            "by_operation": Counter(r["operation"] for r in failed),
+            "timed": len(timed),
+            "run_seconds": round(sum(timed), 3),
+            "latest": analysis.command("profile", failed[-1]["id"]) if failed else None,
+        },
+        "repeats": analysis.repeat_cost(sample, project),
+    }
+
+
+def report(db, path, project=None, every=False, *, recent_only=False):
     """The calibration and counts first, then slower classes, then the rest."""
     chosen = references(path)
+    sample = completed(db, project, recent=True) if recent_only else None
     rows = []
-    for key, runs in classes(db, project).items():
+    for key, runs in classes(db, project, sample=sample).items():
         name = ident(key)
         row = dict(
             zip(("project", "operation", "stage", "work"), key, strict=True), id=name
@@ -276,7 +303,10 @@ def report(db, path, project=None, every=False):
             "limit_seconds": round(top, 1),
             "limit_units": middle(reference, "units"),
         }
-        if began is not None:
+        if began is not None and recent_only:
+            # The slowdown may predate the sample. Leave dating it to full drift.
+            row["next"] = analysis.command("drift", "--project", project)
+        elif began is not None:
             first = later[began]
             good = later[began - 1] if began else entry
             slow = [r for r in later[began:] if scaled(r, row["limit_units"]) > top]
@@ -297,7 +327,11 @@ def report(db, path, project=None, every=False):
         rows.append(row)
     counts = Counter(row["state"] for row in rows)
     order = ("slower", "no change seen", "no reference chosen", FEW)
-    yield {"calibration": CALIBRATION, "classes": {s: counts[s] for s in order}}
+    summary = {"calibration": CALIBRATION, "classes": {s: counts[s] for s in order}}
+    if recent_only:
+        summary["batch"] = batch(sample, project)
+        order = ("slower",)
+    yield summary
     for state in order:
         for row in rows:
             chosen_few = state == FEW and "reference" not in row

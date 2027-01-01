@@ -950,6 +950,7 @@ that slows down a little at a time. `drift` compares against 15 runs you
 choose once for a class. Record why those runs make a useful reference.
 
 ```sh
+agentctl devloop drift --project polylogue --recent
 agentctl devloop drift --project polylogue
 agentctl devloop drift --all
 agentctl devloop drift --set 1a2b3c4d5e --reason 'after the build cache was fixed'
@@ -979,6 +980,14 @@ time rose, investigate host load first. CPU time is omitted when several
 attempts or nested commands share a job. A class needs six later runs
 before it can report `no change seen`. The first row describes the limits
 of the calibration.
+
+For a quick review between batches, `--recent` uses the latest 60 finished
+devkit runs in one project. It reports failure counts and time, candidates
+for repeated work using the same rules as `cost`, and only the slower stages.
+Both runs of a repeat must be in the sample. A repeat can be deliberate.
+The times are sums of recorded durations, which can overlap. A stage can
+lack a reference or have too few recent runs to judge. Omit `--recent` to
+trace when a slowdown began. The review starts no builds or periodic jobs.
 
 `drift` only reports. Each index keeps its own reference history, for
 example `history.drift.jsonl` beside `history.sqlite`. Choosing a new

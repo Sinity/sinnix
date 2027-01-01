@@ -133,10 +133,12 @@ state in notes, wrappers or registries.
   remaining risks in one focused run on a warm checkout, or go straight to
   the gate when it covers them. Submit compatible drafts together. Keep
   distinct checks where they can change the decision. State what ran.
-- At natural batch boundaries, occasionally compare recent jobs with
-  `agentctl devloop history` and `trend`. Use phase timings and failures to
-  fix recurring friction at its source. Skip redundant builds after minor
-  edits or rebases.
+- During sustained work, review feedback costs at a handoff or after
+  several batches. One owner runs `agentctl devloop drift --project ID --recent`
+  for devkit runs, or uses `history` and `trend` for other jobs. Reuse a
+  recent review. Look for repeated checks, wasted rebuilds and slow phases.
+  Check whether repeats were intentional. Fix recurring causes and compare
+  the next ordinary run. Skip reviews on small edits and idle schedules.
 - For Polylogue, Sinex and their common Rust code, submit cold checks with
   `focused` or `compile`. Use `--snapshot` for custom compiler invocations
   through `exec`. These share two warm verification checkouts per project.

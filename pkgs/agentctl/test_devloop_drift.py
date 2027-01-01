@@ -33,6 +33,7 @@ def add(db):
             status,
             "x",
             started=n * 100,
+            seconds=seconds,
             job=f"job-{n}",
             revision=f"r{n}",
             session="s",
@@ -40,6 +41,8 @@ def add(db):
                 "args": fields["args"],
                 "builds": builds,
                 "failure": fields.get("failure"),
+                "git_tree": fields.get("git_tree"),
+                "dirty": fields.get("dirty"),
             },
         )
         for position, (name, value) in enumerate([(stage, seconds), *fields["after"]]):
@@ -231,3 +234,49 @@ def test_a_reference_belongs_to_its_project_and_index(db, add, tmp_path, capsys)
     assert (
         json.loads(capsys.readouterr().out)["rows"][1]["state"] == "no reference chosen"
     )
+
+
+def test_recent_uses_only_completed_work_in_one_project(db, add, tmp_path, capsys):
+    for _ in range(15):
+        add(30)
+    (key,) = drift.classes(db)
+    drift.choose(db, tmp_path / "history.drift.jsonl", drift.ident(key), "known good")
+    add(20, git_tree="outside")
+    add(20, git_tree="outside")
+    for _ in range(52):
+        add(30)
+    add(10, git_tree="match")
+    add(12, git_tree="match")
+    add(30, git_tree="match", dirty="edits")
+    add(11, status="failed", operation="test")
+    for _ in range(4):
+        add(160)
+    add(10, status="running")
+    db.commit()
+    args = ["--db", str(tmp_path / "history.sqlite"), "drift", "--recent", "--project"]
+    assert flow.public_main([*args, "sinex"]) == 0
+    doc = json.loads(capsys.readouterr().out)
+    assert not doc["truncated"]
+    summary, slower = doc["rows"]
+    batch = summary["batch"]
+    assert batch["devkit_runs"] == 60 and batch["latest"] == "devkit:77"
+    assert batch["failures"]["by_operation"] == {"test": 1}
+    assert batch["failures"]["run_seconds"] == 11
+    assert batch["repeats"]["repeat_count"] == 1
+    assert batch["repeats"]["examples"][0]["seconds"] == 12
+    assert slower["state"] == "slower"
+    assert slower["next"] == "agentctl devloop drift --project sinex"
+    assert "first_over_limit" not in slower
+    assert flow.public_main([*args, "polylogue"]) == 0
+    (empty,) = json.loads(capsys.readouterr().out)["rows"]
+    assert empty["batch"]["devkit_runs"] == 0
+    assert empty["classes"]["no change seen"] == 0
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [[], ["--project", "sinex", "--set", "bad"], ["--project", "sinex", "--all"]],
+)
+def test_recent_never_changes_a_reference(extra):
+    with pytest.raises(ValueError, match="--recent requires"):
+        flow.main(["drift", "--recent", *extra])
