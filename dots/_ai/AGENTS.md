@@ -128,11 +128,15 @@ state in notes, wrappers or registries.
 - Use fixtures for restore tests and scheduled receipts for backup status.
   Repeat a full production restore only on request or when a concrete
   recovery decision depends on evidence the last drill cannot provide.
-- Optimize development feedback for expected value. Some missed failures
-  are acceptable. Combine selections across workers on warm checkouts,
-  reuse nearby passes as estimates, and skip redundant checks after minor
-  edits or rebases. State what actually ran. Investigate concrete
-  failures, considering risk, time and context.
+- Batch compatible changes across owners, including callers, tests and docs,
+  before compiling. Check what the landing gate already covers. Combine
+  remaining risks in one focused run on a warm checkout, or go straight to
+  the gate when it covers them. Submit compatible drafts together. Keep
+  distinct checks where they can change the decision. State what ran.
+- At natural batch boundaries, occasionally compare recent jobs with
+  `agentctl devloop history` and `trend`. Use phase timings and failures to
+  fix recurring friction at its source. Skip redundant builds after minor
+  edits or rebases.
 - For Polylogue, Sinex and their common Rust code, submit cold checks with
   `focused` or `compile`. Use `--snapshot` for custom compiler invocations
   through `exec`. These share two warm verification checkouts per project.
