@@ -68,11 +68,11 @@ def classify(old, new):
     return "SAFE"
 
 
-def index_rebuild(deployed, rollback, candidate):
-    """Only a known rebuild from both installed releases can defer comparison."""
+def unchanged_archive(deployed, rollback, candidate):
+    """A bounded restart can qualify only known, unchanged durable formats."""
     new = vector(candidate, "polylogue")
     return all(
-        classify(vector(previous, "polylogue"), new) == "REBUILD"
+        classify(vector(previous, "polylogue"), new) in ("SAFE", "REBUILD")
         for previous in (deployed, rollback)
     )
 

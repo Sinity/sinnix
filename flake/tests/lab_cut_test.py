@@ -34,6 +34,33 @@ with tempfile.TemporaryDirectory() as directory:
     assert not completed("VERDICT PASS rehearse-upgrade 1s\n", "rehearse-store")
     assert completed("VERDICT PASS rehearse-store 1s\n", "rehearse-store")
 
+    # No deadline or failed format check may silently select a full audit.
+    rehearse = lab["rehearse"]
+    binaries = [root / "bin/polylogue"] * 3
+    with patch.dict(
+        rehearse.__globals__,
+        CONFIG={"formatGuard": "fake"},
+        releases=lambda *_: binaries,
+    ), patch.object(runpy, "run_path") as guard:
+        from unittest.mock import Mock
+
+        launch = Mock()
+        with patch.dict(rehearse.__globals__, launch=launch, qualify=Mock()):
+            guard.return_value = {"unchanged_archive": lambda *_: False}
+            for options in [("1",), ("1", "7200")]:
+                try:
+                    rehearse("1", "polylogue", "package", *options)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("unapproved audit")
+            launch.assert_not_called()
+            rehearse("1", "polylogue", "package", "1", "--full-audit", "30")
+            assert launch.call_args.args[-1][-2:] == ["--full-audit", "30"]
+            guard.return_value = {"unchanged_archive": lambda *_: True}
+            rehearse("1", "polylogue", "package", "1")
+            assert "--full-audit" not in launch.call_args.args[-1]
+
     def cut(number, waiting=False):
         token = "cut-" + str(number) * 32
         (root / token).mkdir()

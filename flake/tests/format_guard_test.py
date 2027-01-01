@@ -50,11 +50,12 @@ with tempfile.TemporaryDirectory() as directory:
     candidate = fixture(base / "candidate", 6, 2)
     rebuild = fixture(base / "rebuild", 5, 2)
     same = fixture(base / "same", 5, 1)
-    assert guard.index_rebuild(deployed, same, rebuild)
-    assert not guard.index_rebuild(deployed, candidate, rebuild)
-    assert not guard.index_rebuild(candidate, deployed, rebuild)
-    assert not guard.index_rebuild(deployed, same, same)
-    assert not guard.index_rebuild(deployed, base / "unknown", rebuild)
+    assert guard.unchanged_archive(deployed, same, rebuild)
+    assert not guard.unchanged_archive(deployed, candidate, rebuild)
+    assert not guard.unchanged_archive(candidate, deployed, rebuild)
+    assert guard.unchanged_archive(deployed, same, same)
+    assert guard.unchanged_archive(deployed, rebuild, rebuild)
+    assert not guard.unchanged_archive(deployed, base / "unknown", rebuild)
     guard.CURRENT = guard.ROLLBACK = deployed
     guard.subprocess.check_output = lambda *args, **kwargs: str(base)
     joined = base / "joined"

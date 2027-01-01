@@ -87,6 +87,11 @@ during a cutover. Verify `nixos-version --configuration-revision` and the
 actual changed behavior after activation. A Sinex bump may need its manual
 schema upgrade; `modules/services/sinex/bridge.nix` holds the procedure.
 
+Use bounded Polylogue restart rehearsals for unchanged durable formats,
+including index rebuilds (docs/labd.md). If a transition needs a full scan,
+hold it and explain the need and I/O first. Reserve exhaustive comparison
+for an explicitly chosen recovery or audit.
+
 Use native temporary/job lifetimes rather than filesystem-wide permissions
 or another cleanup registry.
 

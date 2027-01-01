@@ -28,7 +28,7 @@ ordinary work. For a prebuilt command use the product's `lab` operation.
 For a release driver use the product's `exec` operation where available,
 for example
 
-    agentctl job start polylogue exec -- -u VOYAGE_API_KEY /run/current-system/sw/bin/labd rehearse polylogue PACKAGE SECONDS [VERIFY_SECONDS]
+    agentctl job start polylogue exec -- -u VOYAGE_API_KEY /run/current-system/sw/bin/labd rehearse polylogue PACKAGE SECONDS
 
 A sampling deadline alone does not require exclusive access. Use `job start --controlled`
 only for a timing comparison that requires a quiet host. Keep durable-data
@@ -39,45 +39,39 @@ use is accounted separately from the launcher.
 Direct commands inside the job are
 
     labd rehearse sinex PACKAGE /absolute/path/to/xtask
-    labd rehearse polylogue PACKAGE SECONDS [VERIFY_SECONDS]
-    labd rehearse-store PACKAGE NEW_HOME COMPARISON SECONDS
+    labd rehearse polylogue PACKAGE SECONDS
+    labd rehearse-store PACKAGE NEW_HOME COMPARISON SECONDS --full-audit
 
 Sinex: run it from the product checkout. The helper passes the candidate
 executable to the product's xtask, which must report a successful upgrade
 check.
 
-Polylogue: the helper starts the candidate on the lab's copy of the live
-state, as an activation would. The candidate must convert the durable files and
-answer within SECONDS. It works on the state until SECONDS are over, must then
-answer searches and stop, and do so again after a second start. It is refused if
-it cannot, or if a row of a durable file is gone. Each value of a durable file must also stay
-the same in the row with the same key, and a column that is dropped must have
-held none. The helper allows only the changes expected in ordinary operation,
-such as advancing commit counters. A new representation elsewhere does not
-prove that a dropped column preserved the original records. A format change
-that needs a different comparison requires evidence from the product.
+For Polylogue the helper opens a writable snapshot with sources disabled.
+The running and rollback packages must both agree with the candidate on the
+durable store and format versions. A disposable index rebuild is allowed.
+The candidate answers status and searches, stops cleanly, then does so again.
+SECONDS bounds startup and sets the first work interval. The index need
+not finish filling.
 
-When the activation guard identifies an index rebuild from both the running
-and rollback releases, the helper compares the archive once after the second
-stop against the original cut. Both starts, search checks and clean stops
-remain mandatory. Durable migrations and uncertain transitions keep a full
-comparison after each stop. The caller cannot select a shorter rehearsal.
+Before starting and after each stop the helper reads committed SQLite state
+including the WAL. It checks archive identity, commit floors, the original
+input and authored commit identities, and records at both ends of the
+revision, blob, annotation, query and vector tables. It also checks the
+committed lengths and up to three 4 KiB ranges of the first and last
+segments. A failed check stops the rehearsal. The receipt records the
+comparison mode. The service and stopped check report elapsed time and
+physical reads separately where Linux provides process I/O accounting.
+These samples can catch a broken restore or restart. They cannot establish
+equality of every record or certify a durable migration.
 
-Each stopped verification has its own deadline, VERIFY_SECONDS (default
-3,600). Increasing that allowance leaves the first work interval unchanged.
-The helper reports elapsed time for each successful comparison.
-For matching strict tables it first asks SQLite to merge scans in storage
-order, including every old key and value. Extra rows are allowed. A difference
-such as a moved row falls back to comparison by logical key. Both paths read
-committed WAL contents through SQLite.
-
-The index can be built again, so it is
-not compared, and the release need not catch up here: a fault that shows only
-late in a full reread appears on the live system.
-
-In `vectors.db` the `filled` cursor counts text IDs in one index. Its count
-can advance or restart in a new index for the same embedding space. The
-archive identity and existing vector bytes must still match.
+**Stop for recovery review** if a durable format changes, a format is
+unknown, or the sampled checks cannot establish compatibility. Explain the
+need and expected I/O before choosing a full audit. No failed check or
+timeout escalates to one. Only for a deliberately selected recovery audit,
+append `--full-audit VERIFY_SECONDS` to the Polylogue rehearsal command.
+That runs the product's exhaustive comparison against the original cut
+after each stop. VERIFY_SECONDS bounds each comparison independently.
+Allow for a full read of the archive on each pass.
 
 Polylogue with a new store: such a release refuses the old archive, so it is
 tried with `rehearse-store` instead. NEW_HOME is the finished new archive,

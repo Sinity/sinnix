@@ -481,6 +481,7 @@ def qualify(name, command, rehearsal, binaries, **facts):
 def rehearse(client_pid, product, package, *options):
     binaries = releases(product, package)
     candidate = binaries[2]
+    facts = {}
     if product == "sinex":
         require(
             len(options) == 1 and Path(options[0]).name == "xtask",
@@ -488,21 +489,30 @@ def rehearse(client_pid, product, package, *options):
         )
         command = [options[0], "rehearse-upgrade", "--candidate", str(candidate)]
     else:
+        audit = len(options) == 3 and options[1] == "--full-audit"
         require(
-            len(options) in (1, 2) and all(int(value) > 0 for value in options),
-            "supply positive work seconds and optionally verification seconds",
+            (len(options) == 1 or audit)
+            and int(options[0]) > 0
+            and (not audit or int(options[2]) > 0),
+            "expected work seconds and optionally --full-audit VERIFY_SECONDS",
+        )
+        guard = runpy.run_path(CONFIG["formatGuard"])
+        require(
+            audit
+            or guard["unchanged_archive"](
+                *(binary.parent.parent for binary in binaries)
+            ),
+            "durable or unknown Polylogue transition: stop for recovery review; no automatic full scan",
         )
         script = Path(__file__).resolve().parent / "rehearse_polylogue.py"
-        guard = runpy.run_path(CONFIG["formatGuard"])
-        rebuild = guard["index_rebuild"](*(binary.parent.parent for binary in binaries))
         command = [str(BIN / "python3"), str(script), str(candidate), *options]
-        if rebuild:
-            command.append("--index-rebuild")
+        facts["comparison"] = "full-audit" if audit else "bounded"
     qualify(
         product,
         launch(client_pid, product, os.getcwd(), command),
         "rehearse-upgrade",
         binaries,
+        **facts,
     )
 
 
@@ -577,7 +587,11 @@ def main(action, *args):
     elif action == "rehearse":
         rehearse(*args)
     elif action == "rehearse-store":
-        rehearse_store(*args)
+        require(
+            args and args[-1] == "--full-audit",
+            "new store requires explicit recovery review and --full-audit",
+        )
+        rehearse_store(*args[:-1])
     elif action == "run":
         client_pid, product, separator, *command = args
         require(separator == "--", "expected -- before command")

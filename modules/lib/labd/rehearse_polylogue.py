@@ -1,19 +1,18 @@
-"""Start a Polylogue release on a copy of the live state, inside a lab.
+"""Exercise the restored copy twice. Full archive comparison is opt-in."""
 
-Do what an activation does: open the state, convert its durable files, work on
-it for the given time, answer searches, stop and start again. The release fails
-if it cannot, or if a record that was in a durable file is gone or has another
-content. The index can be built again and is not compared.
-"""
-
+import argparse
+import hashlib
 import json
 import os
 import signal
+import sqlite3
 import subprocess as sp
 import sys
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
+from typing import NamedTuple
 
 WORDS = ("error", "the", "test")
 
@@ -167,30 +166,155 @@ def share(source, target):
     sp.run(["cp", "--reflink=always", source, target], check=True)
 
 
-def rehearse(binary, home, seconds, verify_seconds, index_rebuild):
+# Seek the ends of immutable tables by their storage keys. A changed schema,
+# an oversized record or a plan that starts scanning fails this rehearsal.
+SAMPLES = {
+    "inputs": {"revision": "input,number", "blob": "hash"},
+    "authored": {"annotation": "id"},
+    "queries": {"query": "hash"},
+    "vectors": {"vector": "id"},
+}
+
+
+class Sample(NamedTuple):
+    head: int
+    identity: str
+    checks: list
+    digest: bytes
+    ranges: list
+
+
+def witnesses(home, previous=None):
+    """Check the same committed rows and byte ranges after both stops."""
+    archive = home / "archive"
+    result = {}
+    identity = None
+    for name, tables in SAMPLES.items():
+        path = archive / f"{name}.db"
+        old = previous[name] if previous else None
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 2 << 20)
+            db.set_progress_handler(lambda: 1, 100_000)
+            meta = dict(
+                db.execute(
+                    "SELECT key,value FROM meta WHERE key IN ('archive_id','commit_number')"
+                )
+            )
+            if not meta.get("archive_id") or (
+                identity is not None and meta["archive_id"] != identity
+            ):
+                raise Refused(f"{name}: mismatched archive")
+            identity = meta["archive_id"]
+            head = int(meta["commit_number"])
+            if old and (head < old.head or identity != old.identity):
+                raise Refused(f"{name}: changed identity or commit regression")
+            if old:
+                checks = old.checks
+            else:
+                checks = []
+                if name in ("inputs", "authored"):
+                    checks.append(
+                        (
+                            "SELECT identity FROM commit_identity WHERE commit_number=?",
+                            (head,),
+                        )
+                    )
+                for table, columns in tables.items():
+                    keys = columns.split(",")
+                    where = " AND ".join(f"{key}=?" for key in keys)
+                    for order in ("ASC", "DESC"):
+                        sort = ",".join(f"{key} {order}" for key in keys)
+                        row = db.execute(
+                            f"SELECT {columns} FROM {table} ORDER BY {sort} LIMIT 1"
+                        ).fetchone()
+                        if row:
+                            checks.append((f"SELECT * FROM {table} WHERE {where}", row))
+            digest = hashlib.sha256()
+            for query, params in checks:
+                row = db.execute(query, params).fetchone()
+                if row is None:
+                    raise Refused(f"{name}: missing sampled record")
+                digest.update(repr(row).encode())
+            if name == "inputs":
+                if old:
+                    ranges = old.ranges
+                else:
+                    ranges = [
+                        row
+                        for order in ("ASC", "DESC")
+                        for row in db.execute(
+                            f"SELECT name,committed_length FROM segment_file ORDER BY name {order} LIMIT 1"
+                        )
+                    ]
+                for relative, end in ranges:
+                    segment = (archive / relative).resolve()
+                    if segment.parent != archive / "segments" or end < 0:
+                        raise Refused("bad segment boundary")
+                    actual = db.execute(
+                        "SELECT committed_length FROM segment_file WHERE name=?",
+                        (relative,),
+                    ).fetchone()
+                    if not actual or actual[0] < end:
+                        raise Refused("lost committed segment prefix")
+                    with segment.open("rb") as stream:
+                        for offset in {0, end // 2, max(0, end - 4096)}:
+                            stream.seek(offset)
+                            length = min(4096, end - offset)
+                            data = stream.read(length)
+                            if len(data) != length:
+                                raise Refused("short committed segment")
+                            digest.update(data)
+            else:
+                ranges = []
+            if old and old.digest != digest.digest():
+                raise Refused(f"{name}: changed sampled bytes")
+            result[name] = Sample(head, identity, checks, digest.digest(), ranges)
+    return result
+
+
+def io_bytes():
+    # Linux includes children after wait(). The transient unit also owns
+    # filesystem and service traffic outside this process tree.
+    try:
+        return int(
+            dict(
+                line.split() for line in Path("/proc/self/io").read_text().splitlines()
+            )["read_bytes:"]
+        )
+    except (OSError, KeyError):
+        return None
+
+
+def rehearse(binary, home, seconds, audit_seconds=None):
     with tempfile.TemporaryDirectory(dir=home.parent) as directory:
         work = Path(directory)
         release = Release(binary, home, work, seconds)
-        release.require_verifier()
         before = work / "before"
-        (before / "archive").mkdir(parents=True)
-        # Keep the committed WAL with each file. Polylogue reads the cut
-        # without checkpointing it or interpreting a rebuilt index as evidence.
-        for file in (home / "archive").glob("*.db*"):
-            if not file.name.endswith("-shm"):
-                share(file, before / "archive" / file.name)
+        if audit_seconds is not None:
+            release.require_verifier()
+            (before / "archive").mkdir(parents=True)
+            for file in (home / "archive").glob("*.db*"):
+                if not file.name.endswith("-shm"):
+                    share(file, before / "archive" / file.name)
+        else:
+            samples = witnesses(home)
         try:
             for stage in ("first start", "second start"):
-                release.serve(stage, work=stage == "first start")
-                # With no durable migration the final comparison covers both
-                # starts against the original cut, including its committed WAL.
-                if index_rebuild and stage == "first start":
-                    print("index rebuild: comparing after restart", flush=True)
-                    continue
+                start = io_bytes()
                 began = time.monotonic()
-                release.verify(stage, before, timeout=verify_seconds)
+                release.serve(stage, work=stage == "first start")
+                stopped = io_bytes()
+                elapsed = time.monotonic() - began
+                if audit_seconds is None:
+                    samples = witnesses(home, samples)
+                else:
+                    release.verify(stage, before, timeout=audit_seconds)
+                done = io_bytes()
+                reads = ""
+                if None not in (start, stopped, done):
+                    reads = f" daemon_read_bytes={stopped-start} check_read_bytes={done-stopped}"
                 print(
-                    f"{stage} verification took {time.monotonic() - began:.1f} s",
+                    f"{stage} service={elapsed:.2f}s check={time.monotonic()-began-elapsed:.2f}s{reads}",
                     flush=True,
                 )
         except Refused:
@@ -199,21 +323,26 @@ def rehearse(binary, home, seconds, verify_seconds, index_rebuild):
             raise
 
 
-def main(binary, seconds, verify_seconds=3600, *, index_rebuild=False):
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("seconds", type=int)
+    parser.add_argument("--full-audit", type=int)
+    args = parser.parse_args()
     began = time.monotonic()
     home = Path(os.environ["LAB_STATE"]) / "data/polylogue"
     try:
         with tempfile.TemporaryDirectory() as runtime:
             os.environ.setdefault("XDG_RUNTIME_DIR", runtime)
-            rehearse(
-                Path(binary), home, int(seconds), int(verify_seconds), index_rebuild
-            )
-    except Refused as refused:
+            rehearse(args.binary, home, args.seconds, args.full_audit)
+    except (Refused, sqlite3.Error, OSError, KeyError, ValueError) as refused:
         sys.exit(f"VERDICT FAIL rehearse-upgrade {refused}")
-    print(f"VERDICT PASS rehearse-upgrade {time.monotonic() - began:.0f}s", flush=True)
+    mode = "full-audit" if args.full_audit is not None else "bounded"
+    print(
+        f"VERDICT PASS rehearse-upgrade {time.monotonic() - began:.0f}s {mode}",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
-    args = sys.argv[1:]
-    rebuild = args[-1:] == ["--index-rebuild"]
-    main(*(args[:-1] if rebuild else args), index_rebuild=rebuild)
+    main()
