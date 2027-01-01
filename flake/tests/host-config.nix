@@ -362,6 +362,13 @@
         assert nightly "service" && nightly "timer";
         assert lib.all (name: held "${name}.service") services;
         assert lib.all (name: held "${name}.timer") scheduled;
+        assert lib.all (unit: lib.hasInfix "X-StopIfChanged=false" unit.text) [
+          host.systemd.units."sinex-db-setup.service"
+          host.systemd.units."sinex-nats.service"
+          host.systemd.units."sinexd.service"
+          host.systemd.units."sinex-capture-journald.service"
+          host.systemd.user.units."sinex-session.service"
+        ];
         assert !condition host.systemd.units."sinex-capture-journald.service".text;
         assert !condition host.systemd.user.units."sinex-session.service".text;
         pkgs.runCommand "sinex-maintenance-hold" { } "touch $out";

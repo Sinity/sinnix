@@ -283,6 +283,7 @@ in
     # services.sinex.session owns the user unit, including unlimited retries.
     # Slow retries on this host and stage files on the store filesystem.
     systemd.user.services.sinex-session = {
+      stopIfChanged = false;
       # Source discovery reads WAYLAND_DISPLAY once at start. The compositor
       # imports it into the user manager before graphical-session.target is
       # reached; starting earlier leaves clipboard, primary and screen
@@ -302,6 +303,12 @@ in
       # the maintenance database, outside the Sinex application schema.
       postgresql-setup.unitConfig = hold;
       sinex-schema-upgrade.unitConfig = hold;
+      # Keep serving during activation. Restart the changed dependency
+      # chain together after daemon-reload. None needs an old ExecStop
+      # script. The session and journal producers can spool independently.
+      sinex-db-setup.stopIfChanged = false;
+      sinex-nats.stopIfChanged = false;
+      sinexd.stopIfChanged = false;
       sinex-db-setup.unitConfig = hold;
       sinex-db-setup.postStart = ''
         ${config.services.postgresql.package}/bin/psql -X -w -d postgres -v ON_ERROR_STOP=1 \
@@ -326,6 +333,7 @@ in
       '';
       sinex-nats.unitConfig = hold;
       sinex-capture-journald = {
+        stopIfChanged = false;
         unitConfig.RequiresMountsFor = [ root ];
       };
     }

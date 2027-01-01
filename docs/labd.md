@@ -128,6 +128,12 @@ switch and over a read-only connection to the live database, whether it would
 start on it (`sinexd admin schema`): its declarations can differ under the
 same number.
 
+On a normal switch, changed Sinex units restart after the new definitions
+are loaded. This keeps capture and the writer running during activation.
+The order between database setup, NATS and the writer still comes from
+systemd. The producers can spool while disconnected. If you add an
+`ExecStop` command, check that the new command can stop the old process.
+
 For Sinex maintenance, create `/var/lib/sinex-current/maintenance-hold` on
 the mounted state volume, then stop and verify any already running jobs.
 The file survives reboot. It blocks starts of PostgreSQL, NATS, Sinex setup,
