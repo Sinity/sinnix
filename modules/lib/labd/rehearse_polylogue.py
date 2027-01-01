@@ -316,9 +316,9 @@ def rehearse(binary, home, seconds, audit_seconds=None):
                 done = io_bytes()
                 reads = ""
                 if None not in (start, stopped, done):
-                    reads = f" daemon_read_bytes={stopped-start} check_read_bytes={done-stopped}"
+                    reads = f" daemon_read_bytes={stopped - start} check_read_bytes={done - stopped}"
                 print(
-                    f"{stage} service={elapsed:.2f}s check={time.monotonic()-began-elapsed:.2f}s{reads}",
+                    f"{stage} service={elapsed:.2f}s check={time.monotonic() - began - elapsed:.2f}s{reads}",
                     flush=True,
                 )
         except Refused:

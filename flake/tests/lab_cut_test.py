@@ -37,11 +37,14 @@ with tempfile.TemporaryDirectory() as directory:
     # No deadline or failed format check may silently select a full audit.
     rehearse = lab["rehearse"]
     binaries = [root / "bin/polylogue"] * 3
-    with patch.dict(
-        rehearse.__globals__,
-        CONFIG={"formatGuard": "fake"},
-        releases=lambda *_: binaries,
-    ), patch.object(runpy, "run_path") as guard:
+    with (
+        patch.dict(
+            rehearse.__globals__,
+            CONFIG={"formatGuard": "fake"},
+            releases=lambda *_: binaries,
+        ),
+        patch.object(runpy, "run_path") as guard,
+    ):
         from unittest.mock import Mock
 
         launch = Mock()
