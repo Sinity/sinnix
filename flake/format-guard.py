@@ -68,6 +68,31 @@ def classify(old, new):
     return "SAFE"
 
 
+def extent_change(previous, candidate):
+    """The writer installs only an index both releases understand.
+
+    Compare the shipped SQL itself. The first release accepts either
+    layout. Only the subsequent release installs it on open.
+    """
+
+    def definition(package):
+        directory = package / "share/polylogue"
+        install = directory / "install/long_extent.sql"
+        if install.is_file():
+            return install.read_bytes(), True
+        reader = directory / "long_extent.sql"
+        return (reader.read_bytes() if reader.is_file() else None), False
+
+    before, installed = definition(previous)
+    after, installing = definition(candidate)
+    if (installed or installing) and before != after:
+        raise ValueError(
+            "polylogue long extent index needs a release that accepts both layouts "
+            "before the writer or a rollback can be used"
+        )
+    return installing and not installed
+
+
 def unchanged_archive(deployed, rollback, candidate):
     """A bounded restart can qualify only known, unchanged durable formats."""
     new = vector(candidate, "polylogue")
@@ -198,6 +223,12 @@ def check(name, root, *, activate):
     for role, previous in (("deployed", deployed), ("rollback", rollback)):
         old = vector(previous, name)
         verdict = "SAFE" if previous == candidate else classify(old, new)
+        if (
+            name == "polylogue"
+            and extent_change(previous, candidate)
+            and verdict == "SAFE"
+        ):
+            verdict = "REBUILD"
         print(f"{name} {role} {verdict} {previous} -> {candidate}", flush=True)
         if verdict != "SAFE":
             print(f"  {old or 'unknown'} -> {new or 'unknown'}", flush=True)

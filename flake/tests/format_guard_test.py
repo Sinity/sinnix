@@ -58,6 +58,28 @@ with tempfile.TemporaryDirectory() as directory:
     assert not guard.unchanged_archive(deployed, base / "unknown", rebuild)
     guard.CURRENT = guard.ROLLBACK = deployed
     guard.subprocess.check_output = lambda *args, **kwargs: str(base)
+    reader = fixture(base / "reader", 5, 1)
+    writer = fixture(base / "writer", 5, 1)
+    accepts = reader / "share/polylogue/long_extent.sql"
+    installs = writer / "share/polylogue/install/long_extent.sql"
+    installs.parent.mkdir()
+    accepts.write_text("CREATE INDEX optional ON example(key)")
+    installs.write_bytes(accepts.read_bytes())
+    guard.check("polylogue", reader, activate=True)
+    expect_refusal(writer, "accepts both layouts")
+    guard.CURRENT = reader
+    expect_refusal(writer, "accepts both layouts")
+    guard.ROLLBACK = reader
+    expect_refusal(writer, "lab rehearsal")
+    assert guard.unchanged_archive(reader, reader, writer)
+    with patch.object(guard, "rehearsed", return_value=True):
+        guard.check("polylogue", writer, activate=True)
+    guard.CURRENT = writer
+    guard.check("polylogue", reader, activate=True)
+    expect_refusal(deployed, "accepts both layouts")
+    accepts.write_text("CREATE UNIQUE INDEX optional ON example(key)")
+    expect_refusal(reader, "accepts both layouts")
+    guard.CURRENT = guard.ROLLBACK = deployed
     joined = base / "joined"
     (joined / "bin").mkdir(parents=True)
     (joined / "bin/polylogue").symlink_to(candidate / "bin/polylogue")

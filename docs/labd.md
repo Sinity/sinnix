@@ -49,6 +49,12 @@ check.
 For Polylogue the helper opens a writable snapshot with sources disabled.
 The running and rollback packages must both agree with the candidate on the
 durable store and format versions. A disposable index rebuild is allowed.
+For the optional long extent lookup, deploy a package that accepts the
+index before a package that installs it. Both running and rollback readers
+must ship the same SQL as the installing package. The first installation
+requires the bounded rebuild rehearsal. Roll back to that reader if needed.
+A binary older than the reader cannot open a copy carrying the index.
+
 The candidate answers status and searches, stops cleanly, then does so again.
 SECONDS bounds startup and sets the first work interval. The index need
 not finish filling.
