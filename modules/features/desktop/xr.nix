@@ -39,19 +39,58 @@ mkFeatureModule {
       ...
     }:
     let
+      # Upstream Monado here supports the original PS VR only. Keep the
+      # PS VR2 fork and its runtime manifest local to the WayVR launch.
+      driverKit =
+        pkgs.runCommand "psvr2-openxr-0.7"
+          {
+            src = pkgs.fetchurl {
+              url = "https://github.com/mkooner/PSVR2-DriverKit/releases/download/v0.7/PSVR2-DriverKit-0.7-Linux-Portable-x64.tar.gz";
+              hash = "sha256-HMh8272oyYOzBf8Xb2IDr4Xt+0a3ezu+kUACSpvgMjE=";
+            };
+          }
+          ''
+            mkdir -p "$out"
+            tar -xzf "$src" --strip-components=1 -C "$out" --wildcards \
+              '*/build/src' '*/build/lib' '*/build/openxr_monado-dev.json.in' \
+              '*/kit/launch-openxr.sh' '*/models' '*/share' '*/licenses'
+            cd "$out"
+            substitute build/openxr_monado-dev.json.in build/openxr_monado-dev.json \
+              --replace-fail '@FOLDER@' "$out"
+            substituteInPlace kit/launch-openxr.sh \
+              --replace-fail 'LOGDIR="$HERE/logs"' 'LOGDIR="$XDG_RUNTIME_DIR/psvr2"'
+          '';
       lanInterface = "enp4s0";
       scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
     in
     lib.mkMerge [
       {
-        # Keep OpenXR runtime choice out of the ambient desktop environment:
-        # WiVRn and SteamVR select it for their own launched session.
-        home-manager.users.${user}.home.packages = with pkgs; [
-          monado
-          opencomposite
-          wayvr
-          xrizer
+        # uaccess must be assigned before systemd's seat-late rules.
+        services.udev.packages = [
+          (pkgs.writeTextFile {
+            name = "psvr2-udev";
+            destination = "/lib/udev/rules.d/70-psvr2.rules";
+            text = ''
+              SUBSYSTEM=="usb|hidraw", ATTRS{idVendor}=="054c", ATTRS{idProduct}=="0cde|0e45|0e46", TAG+="uaccess"
+              SUBSYSTEM=="hidraw", KERNELS=="0005:054C:0E45.*|0005:054C:0E46.*", TAG+="uaccess"
+            '';
+          })
         ];
+        home-manager.users.${user} = {
+          xdg.desktopEntries.psvr2-wayvr = {
+            name = "PS VR2 Desktop";
+            categories = [ "Game" ];
+            exec = "${pkgs.coreutils}/bin/env MONADO_BUILD=${driverKit}/build PSVR2_RECORD_FILE=/dev/null ${pkgs.steam-run}/bin/steam-run bash ${driverKit}/kit/launch-openxr.sh ${pkgs.wayvr}/bin/wayvr --openxr --show --no-audio --no-autostart";
+          };
+          # Keep OpenXR runtime choice out of the ambient desktop environment:
+          # WiVRn and SteamVR select it for their own launched session.
+          home.packages = with pkgs; [
+            monado
+            opencomposite
+            wayvr
+            xrizer
+          ];
+        };
       }
       (lib.mkIf cfg.alvr.enable {
         # ALVR pins FFmpeg 6.0, whose libsvtav1 wrapper no longer builds
