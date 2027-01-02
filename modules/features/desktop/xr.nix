@@ -41,25 +41,80 @@ mkFeatureModule {
     let
       # Upstream Monado here supports the original PS VR only. Keep the
       # PS VR2 fork and its runtime manifest local to the WayVR launch.
-      driverKit =
-        pkgs.runCommand "psvr2-openxr-0.7"
-          {
-            src = pkgs.fetchurl {
-              url = "https://github.com/mkooner/PSVR2-DriverKit/releases/download/v0.7/PSVR2-DriverKit-0.7-Linux-Portable-x64.tar.gz";
-              hash = "sha256-HMh8272oyYOzBf8Xb2IDr4Xt+0a3ezu+kUACSpvgMjE=";
-            };
-          }
-          ''
-            mkdir -p "$out"
-            tar -xzf "$src" --strip-components=1 -C "$out" --wildcards \
-              '*/build/src' '*/build/lib' '*/build/openxr_monado-dev.json.in' \
-              '*/kit/launch-openxr.sh' '*/models' '*/share' '*/licenses'
-            cd "$out"
-            substitute build/openxr_monado-dev.json.in build/openxr_monado-dev.json \
-              --replace-fail '@FOLDER@' "$out"
-            substituteInPlace kit/launch-openxr.sh \
-              --replace-fail 'LOGDIR="$HERE/logs"' 'LOGDIR="$XDG_RUNTIME_DIR/psvr2"'
-          '';
+      driverKit = pkgs.monado.overrideAttrs (old: {
+        pname = "psvr2-openxr";
+        version = "0.7";
+        src = pkgs.fetchurl {
+          name = "psvr2-driverkit-source.tar.gz";
+          url = "https://codeload.github.com/mkooner/PSVR2-DriverKit/tar.gz/e48cb6655f7954122987c4a31eb493ce75dcf576";
+          hash = "sha256-Muu2jTd0W3KFJ1uOD8M4ycY3vL6m3oB0a8myIRsO7pU=";
+        };
+        sourceRoot = "PSVR2-DriverKit-e48cb6655f7954122987c4a31eb493ce75dcf576/monado";
+        patches = [ ];
+        # The mirror needs a graphics queue. Upstream tests only whether
+        # XRT_COMPOSITOR_COMPUTE exists, so even "0" disables the window.
+        postPatch = ''
+          substituteInPlace src/xrt/compositor/main/comp_window_peek.c \
+            --replace-fail 'const char *compute = getenv("XRT_COMPOSITOR_COMPUTE");' 'const bool compute = c->settings.use_compute;' \
+            --replace-fail 'COMP_ERROR(w->c, "comp_target_acquire: %s", vk_str_result(ret));' 'COMP_ERROR(w->c, "comp_target_acquire: %s", vk_str_result(ret)); return;' \
+            --replace-fail 'while (w->running) {' 'while (w->running) { SDL_Delay(5);'
+        '';
+        nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.ninja ];
+        buildInputs = with pkgs; [
+          bluez
+          cjson
+          dbus
+          eigen
+          elfutils
+          libdrm
+          libffi
+          libxau
+          libxext
+          libxdmcp
+          libGL
+          libjpeg
+          libusb1
+          libuv
+          libxcb
+          libxrandr
+          SDL2
+          udev
+          vulkan-headers
+          vulkan-loader
+          wayland
+          wayland-protocols
+          wayland-scanner
+          zlib
+          zstd
+          ceres-solver
+        ];
+        cmakeFlags = old.cmakeFlags ++ [
+          "-DXRT_FEATURE_WINDOW_PEEK=ON"
+          "-DXRT_HAVE_WAYLAND_DIRECT=ON"
+          "-DXRT_FEATURE_DEBUG_GUI=OFF"
+          "-DXRT_BUILD_DRIVER_PSVR2=ON"
+          "-DXRT_BUILD_DRIVER_PSSENSE=ON"
+          "-DXRT_FEATURE_STEAMVR_PLUGIN=ON"
+          "-DGIT_DESC=DriverKit-e48cb6655"
+        ];
+        ninjaFlags = [
+          "monado-service"
+          "psvr2-xr-models"
+          "openxr_monado"
+          "monado"
+        ];
+        installPhase = ''
+          mkdir -p "$out/build/src/xrt/targets" "$out/build/steamvr-monado-psvr2" "$out/kit"
+          (cd src/xrt/targets && cp --parents service/monado-service steamvr_hand_view/psvr2-xr-models openxr/libopenxr_monado.so libmonado/libmonado.so.*.*.* "$out/build/src/xrt/targets")
+          cp -r ../src/xrt/targets/steamvr_hand_view/resources "$out/build/steamvr-monado-psvr2/"
+          substitute openxr_monado-dev.json "$out/build/openxr_monado-dev.json" --replace-fail "$PWD" "$out/build"
+          substitute ../../launch-openxr.sh "$out/kit/launch-openxr.sh" \
+            --replace-fail 'LOGDIR="$HERE/logs"' 'LOGDIR="$XDG_RUNTIME_DIR/psvr2"'
+        '';
+      });
+      launch =
+        options:
+        "${pkgs.coreutils}/bin/env MONADO_BUILD=${driverKit}/build PSVR2_RECORD_FILE=/dev/null PSVR2_CONTROLLER_MODELS=1 ${options} ${pkgs.bash}/bin/bash ${driverKit}/kit/launch-openxr.sh ${pkgs.wayvr}/bin/wayvr --openxr --show --no-audio --no-autostart";
       lanInterface = "enp4s0";
       scriptPkgs = helpers.mkSinnixPackagesFor pkgs;
     in
@@ -80,7 +135,11 @@ mkFeatureModule {
           xdg.desktopEntries.psvr2-wayvr = {
             name = "PS VR2 Desktop";
             categories = [ "Game" ];
-            exec = "${pkgs.coreutils}/bin/env MONADO_BUILD=${driverKit}/build PSVR2_RECORD_FILE=/dev/null ${pkgs.steam-run}/bin/steam-run bash ${driverKit}/kit/launch-openxr.sh ${pkgs.wayvr}/bin/wayvr --openxr --show --no-audio --no-autostart";
+            exec = launch "";
+            actions.mirror = {
+              name = "Mirror left eye on monitor";
+              exec = launch "XRT_WINDOW_PEEK=left XRT_COMPOSITOR_COMPUTE=0";
+            };
           };
           # Keep OpenXR runtime choice out of the ambient desktop environment:
           # WiVRn and SteamVR select it for their own launched session.
